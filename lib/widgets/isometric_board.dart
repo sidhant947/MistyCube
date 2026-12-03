@@ -1,0 +1,583 @@
+import 'dart:math';
+import 'package:material_ui/material_ui.dart';
+import '../models/level_data.dart';
+
+class IsometricBoard extends StatefulWidget {
+  final LevelData level;
+  final GridPos playerPos;
+  final double fogOpacity;
+  final Set<GridPos> collectedStars;
+  final GridPos? missedPos;
+  final bool shake;
+
+  const IsometricBoard({
+    super.key,
+    required this.level,
+    required this.playerPos,
+    required this.fogOpacity,
+    this.collectedStars = const {},
+    this.missedPos,
+    this.shake = false,
+  });
+
+  @override
+  State<IsometricBoard> createState() => _IsometricBoardState();
+}
+
+class _IsometricBoardState extends State<IsometricBoard>
+    with TickerProviderStateMixin {
+  late final AnimationController _ambientController;
+  late final AnimationController _moveController;
+  late final AnimationController _shakeController;
+  late Offset _fromPos;
+  late Offset _toPos;
+
+  @override
+  void initState() {
+    super.initState();
+    _fromPos = Offset(widget.playerPos.x.toDouble(), widget.playerPos.y.toDouble());
+    _toPos = _fromPos;
+
+    _ambientController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 4),
+    )..repeat();
+
+    _moveController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 160),
+      value: 1.0,
+    );
+
+    _shakeController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 360),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant IsometricBoard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.playerPos != widget.playerPos ||
+        oldWidget.level.levelNumber != widget.level.levelNumber) {
+      if (oldWidget.level.levelNumber != widget.level.levelNumber) {
+        _fromPos = Offset(
+          widget.playerPos.x.toDouble(),
+          widget.playerPos.y.toDouble(),
+        );
+        _toPos = _fromPos;
+        _moveController.value = 1.0;
+      } else {
+        _fromPos = _currentAnimatedPos();
+        _toPos = Offset(
+          widget.playerPos.x.toDouble(),
+          widget.playerPos.y.toDouble(),
+        );
+        _moveController.forward(from: 0.0);
+      }
+    }
+    if (widget.shake && !oldWidget.shake) {
+      _shakeController.forward(from: 0.0);
+    }
+  }
+
+  Offset _currentAnimatedPos() {
+    final t = Curves.easeOutCubic.transform(_moveController.value);
+    return Offset(
+      _fromPos.dx + (_toPos.dx - _fromPos.dx) * t,
+      _fromPos.dy + (_toPos.dy - _fromPos.dy) * t,
+    );
+  }
+
+  @override
+  void dispose() {
+    _ambientController.dispose();
+    _moveController.dispose();
+    _shakeController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([
+        _ambientController,
+        _moveController,
+        _shakeController,
+      ]),
+      builder: (context, _) {
+        final shakeDx = _shakeController.isAnimating
+            ? sin(_shakeController.value * pi * 6) *
+                10 *
+                (1 - _shakeController.value)
+            : 0.0;
+        final hopY = _moveController.isAnimating
+            ? sin(_moveController.value * pi) * 8.0
+            : 0.0;
+
+        return Transform.translate(
+          offset: Offset(shakeDx, 0),
+          child: CustomPaint(
+            size: Size.infinite,
+            painter: _IsometricBoardPainter(
+              level: widget.level,
+              playerGridPos: _currentAnimatedPos(),
+              playerHopY: hopY,
+              fogOpacity: widget.fogOpacity,
+              collectedStars: widget.collectedStars,
+              missedPos: widget.missedPos,
+              ambientPhase: _ambientController.value,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _IsometricBoardPainter extends CustomPainter {
+  final LevelData level;
+  final Offset playerGridPos;
+  final double playerHopY;
+  final double fogOpacity;
+  final Set<GridPos> collectedStars;
+  final GridPos? missedPos;
+  final double ambientPhase;
+
+  const _IsometricBoardPainter({
+    required this.level,
+    required this.playerGridPos,
+    required this.playerHopY,
+    required this.fogOpacity,
+    required this.collectedStars,
+    required this.missedPos,
+    required this.ambientPhase,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final allTiles = level.allTiles;
+    if (allTiles.isEmpty) return;
+
+    var minU = double.infinity;
+    var maxU = -double.infinity;
+    var minV = double.infinity;
+    var maxV = -double.infinity;
+
+    for (final pos in allTiles) {
+      final u = (pos.x - pos.y).toDouble();
+      final v = (pos.x + pos.y).toDouble();
+      if (u < minU) minU = u;
+      if (u > maxU) maxU = u;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+
+    final spanU = (maxU - minU) + 2.6;
+    final spanV = (maxV - minV) + 3.2;
+
+    final maxTileWByWidth = (size.width * 0.88) / (spanU * 0.5);
+    final maxTileWByHeight = (size.height * 0.65) / (spanV * 0.28);
+    final tileW = min(maxTileWByWidth, maxTileWByHeight).clamp(26.0, 92.0);
+    final tileH = tileW * 0.56;
+    final depth = tileW * 0.34;
+
+    final centerU = (minU + maxU) / 2.0;
+    final centerV = (minV + maxV) / 2.0;
+    final boardCenter = Offset(size.width / 2, size.height * 0.53);
+
+    Offset toScreen(double gx, double gy) {
+      final u = gx - gy - centerU;
+      final v = gx + gy - centerV;
+      return Offset(
+        boardCenter.dx + u * (tileW * 0.52),
+        boardCenter.dy + v * (tileH * 0.52),
+      );
+    }
+
+    final sortedTiles = List<GridPos>.from(allTiles)
+      ..sort((a, b) => (a.x + a.y).compareTo(b.x + b.y));
+
+    for (final pos in sortedTiles) {
+      final center = toScreen(pos.x.toDouble(), pos.y.toDouble());
+      final isGoal = pos == level.goal;
+      final isStart = pos == level.start;
+      final isSide = level.sideTiles.contains(pos);
+
+      if (isGoal) {
+        _drawIsoPrism(
+          canvas: canvas,
+          topCenter: center,
+          tileW: tileW,
+          tileH: tileH,
+          depth: depth,
+          topColor: const Color(0xFFF6C66D),
+          leftColor: const Color(0xFFD69F42),
+          rightColor: const Color(0xFFB8822D),
+        );
+      } else if (isSide) {
+        _drawIsoPrism(
+          canvas: canvas,
+          topCenter: center,
+          tileW: tileW,
+          tileH: tileH,
+          depth: depth,
+          topColor: const Color(0xFF6B4CA0),
+          leftColor: const Color(0xFF503582),
+          rightColor: const Color(0xFF3E266B),
+        );
+      } else {
+        _drawIsoPrism(
+          canvas: canvas,
+          topCenter: center,
+          tileW: tileW,
+          tileH: tileH,
+          depth: depth,
+          topColor: const Color(0xFF7B54AC),
+          leftColor: const Color(0xFF5D3A8D),
+          rightColor: const Color(0xFF492B74),
+        );
+        if (isStart) {
+          _drawStartRecess(canvas, center, tileW, tileH);
+        }
+      }
+
+      if (level.starPositions.contains(pos) && !collectedStars.contains(pos)) {
+        final bob = sin(ambientPhase * 2 * pi) * (tileW * 0.04);
+        _drawCollectibleStar(
+          canvas,
+          center.translate(0, -tileH * 0.25 + bob),
+          tileW * 0.2,
+        );
+      }
+    }
+
+    if (missedPos != null) {
+      final missCenter = toScreen(
+        missedPos!.x.toDouble(),
+        missedPos!.y.toDouble(),
+      );
+      _drawIsoPrism(
+        canvas: canvas,
+        topCenter: missCenter,
+        tileW: tileW * 0.9,
+        tileH: tileH * 0.9,
+        depth: depth * 0.5,
+        topColor: const Color(0xFFE05263).withValues(alpha: 0.75),
+        leftColor: const Color(0xFFB53647).withValues(alpha: 0.75),
+        rightColor: const Color(0xFF8C2332).withValues(alpha: 0.75),
+      );
+    }
+
+    if (fogOpacity > 0.01) {
+      _drawFogOverlay(canvas, size, boardCenter, fogOpacity);
+    }
+
+    final goalCenter = toScreen(level.goal.x.toDouble(), level.goal.y.toDouble());
+    if (fogOpacity > 0.05) {
+      _drawGoalTopDiamond(canvas, goalCenter, tileW, tileH, fogOpacity);
+    }
+    _drawGoalBeamAndSparkles(
+      canvas,
+      goalCenter,
+      tileW,
+      tileH,
+      ambientPhase,
+    );
+
+    if (fogOpacity > 0.05) {
+      _drawAmbientFogSparkles(canvas, boardCenter, tileW, fogOpacity, ambientPhase);
+    }
+
+    final playerScreen = toScreen(playerGridPos.dx, playerGridPos.dy);
+    _drawPlayerCube(
+      canvas: canvas,
+      baseCenter: playerScreen.translate(0, -playerHopY),
+      tileW: tileW,
+      tileH: tileH,
+    );
+  }
+
+  void _drawIsoPrism({
+    required Canvas canvas,
+    required Offset topCenter,
+    required double tileW,
+    required double tileH,
+    required double depth,
+    required Color topColor,
+    required Color leftColor,
+    required Color rightColor,
+  }) {
+    final hw = tileW / 2;
+    final hh = tileH / 2;
+
+    final top = Offset(topCenter.dx, topCenter.dy - hh);
+    final right = Offset(topCenter.dx + hw, topCenter.dy);
+    final bottom = Offset(topCenter.dx, topCenter.dy + hh);
+    final left = Offset(topCenter.dx - hw, topCenter.dy);
+
+    final bottomD = Offset(bottom.dx, bottom.dy + depth);
+    final leftD = Offset(left.dx, left.dy + depth);
+    final rightD = Offset(right.dx, right.dy + depth);
+
+    final topPath = Path()
+      ..moveTo(top.dx, top.dy)
+      ..lineTo(right.dx, right.dy)
+      ..lineTo(bottom.dx, bottom.dy)
+      ..lineTo(left.dx, left.dy)
+      ..close();
+
+    final leftPath = Path()
+      ..moveTo(left.dx, left.dy)
+      ..lineTo(bottom.dx, bottom.dy)
+      ..lineTo(bottomD.dx, bottomD.dy)
+      ..lineTo(leftD.dx, leftD.dy)
+      ..close();
+
+    final rightPath = Path()
+      ..moveTo(bottom.dx, bottom.dy)
+      ..lineTo(right.dx, right.dy)
+      ..lineTo(rightD.dx, rightD.dy)
+      ..lineTo(bottomD.dx, bottomD.dy)
+      ..close();
+
+    canvas.drawPath(leftPath, Paint()..color = leftColor);
+    canvas.drawPath(rightPath, Paint()..color = rightColor);
+    canvas.drawPath(topPath, Paint()..color = topColor);
+  }
+
+  void _drawStartRecess(
+    Canvas canvas,
+    Offset topCenter,
+    double tileW,
+    double tileH,
+  ) {
+    final hw = tileW * 0.36;
+    final hh = tileH * 0.36;
+    final path = Path()
+      ..moveTo(topCenter.dx, topCenter.dy - hh)
+      ..lineTo(topCenter.dx + hw, topCenter.dy)
+      ..lineTo(topCenter.dx, topCenter.dy + hh)
+      ..lineTo(topCenter.dx - hw, topCenter.dy)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF472870).withValues(alpha: 0.65)
+        ..style = PaintingStyle.fill,
+    );
+  }
+
+  void _drawGoalTopDiamond(
+    Canvas canvas,
+    Offset topCenter,
+    double tileW,
+    double tileH,
+    double opacity,
+  ) {
+    final hw = tileW / 2;
+    final hh = tileH / 2;
+    final path = Path()
+      ..moveTo(topCenter.dx, topCenter.dy - hh)
+      ..lineTo(topCenter.dx + hw, topCenter.dy)
+      ..lineTo(topCenter.dx, topCenter.dy + hh)
+      ..lineTo(topCenter.dx - hw, topCenter.dy)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFFF6C66D).withValues(alpha: 0.92 * opacity),
+    );
+  }
+
+  void _drawGoalBeamAndSparkles(
+    Canvas canvas,
+    Offset goalCenter,
+    double tileW,
+    double tileH,
+    double phase,
+  ) {
+    final beamWidth = tileW * 0.62;
+    final beamHeight = tileW * 1.65;
+    final beamRect = Rect.fromLTWH(
+      goalCenter.dx - beamWidth / 2,
+      goalCenter.dy - beamHeight,
+      beamWidth,
+      beamHeight,
+    );
+
+    final beamPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: [
+          const Color(0xFFFFE09A).withValues(alpha: 0.65),
+          const Color(0xFFFFE09A).withValues(alpha: 0.18),
+          const Color(0xFFFFE09A).withValues(alpha: 0.0),
+        ],
+      ).createShader(beamRect);
+
+    canvas.drawRect(beamRect, beamPaint);
+
+    for (var i = 0; i < 6; i++) {
+      final t = (phase + i * 0.17) % 1.0;
+      final sx = goalCenter.dx + sin(i * 2.1 + phase * 2 * pi) * (tileW * 0.18);
+      final sy = goalCenter.dy - tileH * 0.15 - t * (beamHeight * 0.72);
+      final scale = (1.0 - t) * (tileW * 0.075);
+      _drawFourPointStar(
+        canvas,
+        Offset(sx, sy),
+        scale,
+        const Color(0xFFFFF1C1).withValues(alpha: (1.0 - t) * 0.9),
+      );
+    }
+  }
+
+  void _drawFogOverlay(
+    Canvas canvas,
+    Size size,
+    Offset boardCenter,
+    double opacity,
+  ) {
+    final fogRect = Rect.fromCenter(
+      center: boardCenter.translate(0, 12),
+      width: size.width * 1.15,
+      height: size.height * 0.56,
+    );
+
+    final fogPaint = Paint()
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 42)
+      ..color = const Color(0xFF243B6B).withValues(alpha: 0.92 * opacity);
+
+    canvas.drawOval(fogRect, fogPaint);
+
+    final innerMist = Paint()
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 32)
+      ..color = const Color(0xFF314D86).withValues(alpha: 0.72 * opacity);
+
+    canvas.drawOval(
+      fogRect.deflate(24).translate(-18, -14),
+      innerMist,
+    );
+    canvas.drawOval(
+      fogRect.deflate(28).translate(22, 16),
+      innerMist,
+    );
+  }
+
+  void _drawAmbientFogSparkles(
+    Canvas canvas,
+    Offset boardCenter,
+    double tileW,
+    double opacity,
+    double phase,
+  ) {
+    final offsets = [
+      Offset(-tileW * 1.6, -tileW * 0.55),
+      Offset(-tileW * 0.4, tileW * 0.35),
+      Offset(tileW * 0.55, tileW * 0.25),
+      Offset(-tileW * 1.2, tileW * 0.1),
+    ];
+
+    for (var i = 0; i < offsets.length; i++) {
+      final pulse = 0.45 + 0.55 * sin(phase * 2 * pi + i * 1.4);
+      _drawFourPointStar(
+        canvas,
+        boardCenter + offsets[i],
+        tileW * 0.08 * pulse,
+        const Color(0xFFFDE39C).withValues(alpha: 0.75 * opacity * pulse),
+      );
+    }
+  }
+
+  void _drawPlayerCube({
+    required Canvas canvas,
+    required Offset baseCenter,
+    required double tileW,
+    required double tileH,
+  }) {
+    final cubeW = tileW * 0.90;
+    final cubeH = tileH * 0.90;
+    final cubeDepth = tileW * 0.55;
+    final elevatedCenter = baseCenter.translate(0, -cubeDepth);
+
+    canvas.drawOval(
+      Rect.fromCenter(
+        center: baseCenter.translate(0, tileH * 0.05),
+        width: cubeW * 0.78,
+        height: cubeH * 0.78,
+      ),
+      Paint()
+        ..color = const Color(0xFF28103D).withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+    );
+
+    _drawIsoPrism(
+      canvas: canvas,
+      topCenter: elevatedCenter,
+      tileW: cubeW,
+      tileH: cubeH,
+      depth: cubeDepth,
+      topColor: const Color(0xFFFFAC7A),
+      leftColor: const Color(0xFFF37D4D),
+      rightColor: const Color(0xFFD65E30),
+    );
+  }
+
+  void _drawCollectibleStar(Canvas canvas, Offset center, double radius) {
+    canvas.drawCircle(
+      center,
+      radius * 1.15,
+      Paint()
+        ..color = const Color(0xFFFFD86B).withValues(alpha: 0.35)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8),
+    );
+    final path = Path();
+    const points = 5;
+    final innerRadius = radius * 0.45;
+    for (var i = 0; i < points * 2; i++) {
+      final r = i.isEven ? radius : innerRadius;
+      final angle = -pi / 2 + (i * pi / points);
+      final pt = Offset(center.dx + cos(angle) * r, center.dy + sin(angle) * r);
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    path.close();
+    canvas.drawPath(path, Paint()..color = const Color(0xFFFFDE7A));
+  }
+
+  void _drawFourPointStar(
+    Canvas canvas,
+    Offset center,
+    double radius,
+    Color color,
+  ) {
+    if (radius <= 0.4) return;
+    final inner = radius * 0.28;
+    final path = Path()
+      ..moveTo(center.dx, center.dy - radius)
+      ..lineTo(center.dx + inner, center.dy - inner)
+      ..lineTo(center.dx + radius, center.dy)
+      ..lineTo(center.dx + inner, center.dy + inner)
+      ..lineTo(center.dx, center.dy + radius)
+      ..lineTo(center.dx - inner, center.dy + inner)
+      ..lineTo(center.dx - radius, center.dy)
+      ..lineTo(center.dx - inner, center.dy - inner)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _IsometricBoardPainter oldDelegate) {
+    return oldDelegate.level != level ||
+        oldDelegate.playerGridPos != playerGridPos ||
+        oldDelegate.playerHopY != playerHopY ||
+        oldDelegate.fogOpacity != fogOpacity ||
+        oldDelegate.collectedStars.length != collectedStars.length ||
+        oldDelegate.missedPos != missedPos ||
+        oldDelegate.ambientPhase != ambientPhase;
+  }
+}
