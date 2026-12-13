@@ -7,8 +7,15 @@ class IsometricBoard extends StatefulWidget {
   final GridPos playerPos;
   final double fogOpacity;
   final Set<GridPos> collectedStars;
+  final Set<GridPos> visitedTiles;
+  final GridPos? pulseTile;
+  final int pulseTick;
+  final GridPos? burstPos;
+  final int burstTick;
+  final bool isGoalBurst;
   final GridPos? missedPos;
   final bool shake;
+  final CubeSkin skin;
 
   const IsometricBoard({
     super.key,
@@ -16,8 +23,15 @@ class IsometricBoard extends StatefulWidget {
     required this.playerPos,
     required this.fogOpacity,
     this.collectedStars = const {},
+    this.visitedTiles = const {},
+    this.pulseTile,
+    this.pulseTick = 0,
+    this.burstPos,
+    this.burstTick = 0,
+    this.isGoalBurst = false,
     this.missedPos,
     this.shake = false,
+    this.skin = CubeSkin.defaultSkin,
   });
 
   @override
@@ -29,6 +43,8 @@ class _IsometricBoardState extends State<IsometricBoard>
   late final AnimationController _ambientController;
   late final AnimationController _moveController;
   late final AnimationController _shakeController;
+  late final AnimationController _pulseController;
+  late final AnimationController _burstController;
   late Offset _fromPos;
   late Offset _toPos;
 
@@ -52,6 +68,16 @@ class _IsometricBoardState extends State<IsometricBoard>
     _shakeController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 360),
+    );
+
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 280),
+    );
+
+    _burstController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 480),
     );
   }
 
@@ -79,6 +105,12 @@ class _IsometricBoardState extends State<IsometricBoard>
     if (widget.shake && !oldWidget.shake) {
       _shakeController.forward(from: 0.0);
     }
+    if (widget.pulseTick != oldWidget.pulseTick && widget.pulseTick > 0) {
+      _pulseController.forward(from: 0.0);
+    }
+    if (widget.burstTick != oldWidget.burstTick && widget.burstTick > 0) {
+      _burstController.forward(from: 0.0);
+    }
   }
 
   Offset _currentAnimatedPos() {
@@ -94,6 +126,8 @@ class _IsometricBoardState extends State<IsometricBoard>
     _ambientController.dispose();
     _moveController.dispose();
     _shakeController.dispose();
+    _pulseController.dispose();
+    _burstController.dispose();
     super.dispose();
   }
 
@@ -104,6 +138,8 @@ class _IsometricBoardState extends State<IsometricBoard>
         _ambientController,
         _moveController,
         _shakeController,
+        _pulseController,
+        _burstController,
       ]),
       builder: (context, _) {
         final shakeDx = _shakeController.isAnimating
@@ -115,6 +151,21 @@ class _IsometricBoardState extends State<IsometricBoard>
             ? sin(_moveController.value * pi) * 8.0
             : 0.0;
 
+        var scaleX = 1.0;
+        var scaleY = 1.0;
+        if (_moveController.isAnimating) {
+          final mv = _moveController.value;
+          if (mv < 0.7) {
+            final stretch = sin((mv / 0.7) * pi) * 0.07;
+            scaleX = 1.0 - stretch * 0.6;
+            scaleY = 1.0 + stretch;
+          } else {
+            final squash = sin(((mv - 0.7) / 0.3) * pi) * 0.14;
+            scaleX = 1.0 + squash;
+            scaleY = 1.0 - squash;
+          }
+        }
+
         return Transform.translate(
           offset: Offset(shakeDx, 0),
           child: CustomPaint(
@@ -123,10 +174,21 @@ class _IsometricBoardState extends State<IsometricBoard>
               level: widget.level,
               playerGridPos: _currentAnimatedPos(),
               playerHopY: hopY,
+              playerScaleX: scaleX,
+              playerScaleY: scaleY,
               fogOpacity: widget.fogOpacity,
               collectedStars: widget.collectedStars,
+              visitedTiles: widget.visitedTiles,
+              pulseTile: widget.pulseTile,
+              pulseProgress:
+                  _pulseController.isAnimating ? _pulseController.value : 0.0,
+              burstPos: widget.burstPos,
+              burstProgress:
+                  _burstController.isAnimating ? _burstController.value : 0.0,
+              isGoalBurst: widget.isGoalBurst,
               missedPos: widget.missedPos,
               ambientPhase: _ambientController.value,
+              skin: widget.skin,
             ),
           ),
         );
@@ -139,19 +201,37 @@ class _IsometricBoardPainter extends CustomPainter {
   final LevelData level;
   final Offset playerGridPos;
   final double playerHopY;
+  final double playerScaleX;
+  final double playerScaleY;
   final double fogOpacity;
   final Set<GridPos> collectedStars;
+  final Set<GridPos> visitedTiles;
+  final GridPos? pulseTile;
+  final double pulseProgress;
+  final GridPos? burstPos;
+  final double burstProgress;
+  final bool isGoalBurst;
   final GridPos? missedPos;
   final double ambientPhase;
+  final CubeSkin skin;
 
   const _IsometricBoardPainter({
     required this.level,
     required this.playerGridPos,
     required this.playerHopY,
+    required this.playerScaleX,
+    required this.playerScaleY,
     required this.fogOpacity,
     required this.collectedStars,
+    required this.visitedTiles,
+    required this.pulseTile,
+    required this.pulseProgress,
+    required this.burstPos,
+    required this.burstProgress,
+    required this.isGoalBurst,
     required this.missedPos,
     required this.ambientPhase,
+    required this.skin,
   });
 
   @override
@@ -257,20 +337,50 @@ class _IsometricBoardPainter extends CustomPainter {
         missedPos!.x.toDouble(),
         missedPos!.y.toDouble(),
       );
+      final pulse = 0.65 + 0.30 * sin(ambientPhase * 4 * pi);
       _drawIsoPrism(
         canvas: canvas,
         topCenter: missCenter,
         tileW: tileW * 0.9,
         tileH: tileH * 0.9,
         depth: depth * 0.5,
-        topColor: const Color(0xFFE05263).withValues(alpha: 0.75),
-        leftColor: const Color(0xFFB53647).withValues(alpha: 0.75),
-        rightColor: const Color(0xFF8C2332).withValues(alpha: 0.75),
+        topColor: const Color(0xFFE05263).withValues(alpha: pulse),
+        leftColor: const Color(0xFFB53647).withValues(alpha: pulse),
+        rightColor: const Color(0xFF8C2332).withValues(alpha: pulse),
       );
     }
 
     if (fogOpacity > 0.01) {
       _drawFogOverlay(canvas, size, boardCenter, fogOpacity);
+    }
+
+    for (final pos in visitedTiles) {
+      if (pos == level.goal) continue;
+      final center = toScreen(pos.x.toDouble(), pos.y.toDouble());
+      _drawDiamondHighlight(
+        canvas,
+        center,
+        tileW * 0.65,
+        tileH * 0.65,
+        skin.topColor.withValues(alpha: 0.24),
+      );
+    }
+
+    if (pulseTile != null && pulseProgress > 0.0) {
+      final pulseCenter = toScreen(
+        pulseTile!.x.toDouble(),
+        pulseTile!.y.toDouble(),
+      );
+      final scale = 0.7 + pulseProgress * 0.55;
+      final alpha = (1.0 - pulseProgress) * 0.65;
+      _drawDiamondOutline(
+        canvas,
+        pulseCenter,
+        tileW * scale,
+        tileH * scale,
+        Colors.white.withValues(alpha: alpha),
+        strokeWidth: 2.2,
+      );
     }
 
     final goalCenter = toScreen(level.goal.x.toDouble(), level.goal.y.toDouble());
@@ -295,7 +405,24 @@ class _IsometricBoardPainter extends CustomPainter {
       baseCenter: playerScreen.translate(0, -playerHopY),
       tileW: tileW,
       tileH: tileH,
+      scaleX: playerScaleX,
+      scaleY: playerScaleY,
     );
+
+    if (burstPos != null && burstProgress > 0.0 && burstProgress < 1.0) {
+      final burstCenter = toScreen(
+        burstPos!.x.toDouble(),
+        burstPos!.y.toDouble(),
+      ).translate(0, -tileH * 0.35);
+      _drawBurstParticles(
+        canvas,
+        burstCenter,
+        tileW,
+        burstProgress,
+        isGoalBurst ? const Color(0xFFFFE09A) : const Color(0xFFFFDE7A),
+        isGoalBurst ? 12 : 9,
+      );
+    }
   }
 
   void _drawIsoPrism({
@@ -495,10 +622,12 @@ class _IsometricBoardPainter extends CustomPainter {
     required Offset baseCenter,
     required double tileW,
     required double tileH,
+    required double scaleX,
+    required double scaleY,
   }) {
-    final cubeW = tileW * 0.90;
-    final cubeH = tileH * 0.90;
-    final cubeDepth = tileW * 0.55;
+    final cubeW = tileW * 0.90 * scaleX;
+    final cubeH = tileH * 0.90 * scaleX;
+    final cubeDepth = tileW * 0.55 * scaleY;
     final elevatedCenter = baseCenter.translate(0, -cubeDepth);
 
     canvas.drawOval(
@@ -518,10 +647,81 @@ class _IsometricBoardPainter extends CustomPainter {
       tileW: cubeW,
       tileH: cubeH,
       depth: cubeDepth,
-      topColor: const Color(0xFFFFAC7A),
-      leftColor: const Color(0xFFF37D4D),
-      rightColor: const Color(0xFFD65E30),
+      topColor: skin.topColor,
+      leftColor: skin.leftColor,
+      rightColor: skin.rightColor,
     );
+  }
+
+  void _drawDiamondHighlight(
+    Canvas canvas,
+    Offset center,
+    double w,
+    double h,
+    Color color,
+  ) {
+    final hw = w / 2;
+    final hh = h / 2;
+    final path = Path()
+      ..moveTo(center.dx, center.dy - hh)
+      ..lineTo(center.dx + hw, center.dy)
+      ..lineTo(center.dx, center.dy + hh)
+      ..lineTo(center.dx - hw, center.dy)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  void _drawDiamondOutline(
+    Canvas canvas,
+    Offset center,
+    double w,
+    double h,
+    Color color, {
+    double strokeWidth = 2.0,
+  }) {
+    final hw = w / 2;
+    final hh = h / 2;
+    final path = Path()
+      ..moveTo(center.dx, center.dy - hh)
+      ..lineTo(center.dx + hw, center.dy)
+      ..lineTo(center.dx, center.dy + hh)
+      ..lineTo(center.dx - hw, center.dy)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = strokeWidth,
+    );
+  }
+
+  void _drawBurstParticles(
+    Canvas canvas,
+    Offset center,
+    double tileW,
+    double progress,
+    Color color,
+    int count,
+  ) {
+    final eased = Curves.easeOutCubic.transform(progress);
+    final alpha = (1.0 - progress).clamp(0.0, 1.0);
+    final radius = tileW * (0.25 + eased * 0.95);
+    final starSize = tileW * 0.14 * (1.0 - eased * 0.65);
+
+    for (var i = 0; i < count; i++) {
+      final angle = (i * 2 * pi / count) + (progress * 0.6);
+      final pt = Offset(
+        center.dx + cos(angle) * radius,
+        center.dy + sin(angle) * radius * 0.65 - eased * tileW * 0.25,
+      );
+      _drawFourPointStar(
+        canvas,
+        pt,
+        starSize,
+        color.withValues(alpha: alpha),
+      );
+    }
   }
 
   void _drawCollectibleStar(Canvas canvas, Offset center, double radius) {
@@ -575,9 +775,17 @@ class _IsometricBoardPainter extends CustomPainter {
     return oldDelegate.level != level ||
         oldDelegate.playerGridPos != playerGridPos ||
         oldDelegate.playerHopY != playerHopY ||
+        oldDelegate.playerScaleX != playerScaleX ||
+        oldDelegate.playerScaleY != playerScaleY ||
         oldDelegate.fogOpacity != fogOpacity ||
         oldDelegate.collectedStars.length != collectedStars.length ||
+        oldDelegate.visitedTiles.length != visitedTiles.length ||
+        oldDelegate.pulseTile != pulseTile ||
+        oldDelegate.pulseProgress != pulseProgress ||
+        oldDelegate.burstPos != burstPos ||
+        oldDelegate.burstProgress != burstProgress ||
         oldDelegate.missedPos != missedPos ||
-        oldDelegate.ambientPhase != ambientPhase;
+        oldDelegate.ambientPhase != ambientPhase ||
+        oldDelegate.skin.id != skin.id;
   }
 }

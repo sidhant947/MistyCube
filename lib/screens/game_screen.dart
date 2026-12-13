@@ -11,11 +11,13 @@ import '../widgets/starry_background.dart';
 class GameScreen extends ConsumerStatefulWidget {
   final int initialLevel;
   final RandomDifficulty? randomDifficulty;
+  final bool isDaily;
 
   const GameScreen({
     super.key,
     this.initialLevel = 1,
     this.randomDifficulty,
+    this.isDaily = false,
   });
 
   @override
@@ -26,6 +28,12 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   late LevelData _level;
   late GridPos _playerPos;
   Set<GridPos> _collectedStars = {};
+  Set<GridPos> _visitedTiles = {};
+  GridPos? _pulseTile;
+  int _pulseTick = 0;
+  GridPos? _burstPos;
+  int _burstTick = 0;
+  bool _isGoalBurst = false;
   GridPos? _missedPos;
   GamePhase _phase = GamePhase.memorize;
   int _memorizeTotalMs = 7000;
@@ -33,8 +41,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   int _playElapsedMs = 0;
   bool _hasMoved = false;
   bool _shakeBoard = false;
+  bool _skippedEarly = false;
+  bool _flashUsed = false;
+  bool _isFlashing = false;
+  bool _isPerfectRun = false;
+  bool _isNewBest = false;
+  int _winStreak = 0;
 
   Timer? _tickTimer;
+  Timer? _flashTimer;
   Offset? _dragStart;
   bool _swipeConsumed = false;
   final FocusNode _focusNode = FocusNode();
@@ -42,7 +57,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void initState() {
     super.initState();
-    if (widget.randomDifficulty != null) {
+    if (widget.isDaily) {
+      _loadDailyLevel();
+    } else if (widget.randomDifficulty != null) {
       _loadRandomLevel();
     } else {
       _loadLevel(widget.initialLevel);
@@ -52,12 +69,17 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   @override
   void dispose() {
     _tickTimer?.cancel();
+    _flashTimer?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
 
   void _loadLevel(int levelNumber) {
     _applyLevel(LevelGenerator.generate(levelNumber));
+  }
+
+  void _loadDailyLevel() {
+    _applyLevel(LevelGenerator.generateDaily(DateTime.now()));
   }
 
   void _loadRandomLevel() {
@@ -70,10 +92,14 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
   void _applyLevel(LevelData level) {
     _tickTimer?.cancel();
+    _flashTimer?.cancel();
     setState(() {
       _level = level;
       _playerPos = level.start;
       _collectedStars = {};
+      _visitedTiles = {level.start};
+      _pulseTile = null;
+      _burstPos = null;
       _missedPos = null;
       _phase = GamePhase.memorize;
       _memorizeTotalMs = level.memorizeSeconds * 1000;
@@ -81,6 +107,11 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       _playElapsedMs = 0;
       _hasMoved = false;
       _shakeBoard = false;
+      _skippedEarly = false;
+      _flashUsed = false;
+      _isFlashing = false;
+      _isPerfectRun = false;
+      _isNewBest = false;
     });
     _startTicker();
   }
@@ -105,11 +136,40 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     });
   }
 
+  void _haptic(Future<void> Function() fn) {
+    if (ref.read(progressProvider).hapticsEnabled) {
+      fn();
+    }
+  }
+
   void _skipMemorize() {
     if (_phase != GamePhase.memorize) return;
+    _haptic(HapticFeedback.lightImpact);
     setState(() {
+      _skippedEarly = _memorizeRemainingMs >= 2000;
       _memorizeRemainingMs = 0;
       _phase = GamePhase.playing;
+    });
+  }
+
+  void _triggerFlash() {
+    if (_phase != GamePhase.playing ||
+        _flashUsed ||
+        !ref.read(progressProvider).flashPeekEnabled) {
+      return;
+    }
+    _haptic(HapticFeedback.lightImpact);
+    _flashTimer?.cancel();
+    setState(() {
+      _flashUsed = true;
+      _isFlashing = true;
+    });
+    _flashTimer = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) {
+        setState(() {
+          _isFlashing = false;
+        });
+      }
     });
   }
 
@@ -118,31 +178,77 @@ class _GameScreenState extends ConsumerState<GameScreen> {
 
     final nextPos = _playerPos.move(direction);
     if (!_level.contains(nextPos)) {
+      _haptic(HapticFeedback.heavyImpact);
       setState(() {
         _missedPos = nextPos;
         _phase = GamePhase.failed;
         _shakeBoard = true;
+        _winStreak = 0;
       });
       return;
     }
 
-    final collectedStar = _level.starPositions.contains(nextPos);
+    final collectedStar =
+        _level.starPositions.contains(nextPos) &&
+        !_collectedStars.contains(nextPos);
     final wonLevel = nextPos == _level.goal;
+
+    if (wonLevel) {
+      _haptic(HapticFeedback.vibrate);
+    } else if (collectedStar) {
+      _haptic(HapticFeedback.mediumImpact);
+    } else {
+      _haptic(HapticFeedback.selectionClick);
+    }
+
+    final nextStarsCount =
+        collectedStar ? _collectedStars.length + 1 : _collectedStars.length;
+    final starsEarned = _level.starsForCompletion(nextStarsCount);
+    final isPerfect =
+        wonLevel &&
+        starsEarned == 3 &&
+        _playElapsedMs <= _level.parTimeMs &&
+        !_flashUsed;
+    final prevBest =
+        ref.read(progressProvider).bestTimeForLevel(_level.levelNumber);
+    final isNewBest =
+        wonLevel &&
+        widget.randomDifficulty == null &&
+        !widget.isDaily &&
+        (prevBest == null || _playElapsedMs < prevBest);
 
     setState(() {
       _hasMoved = true;
       _playerPos = nextPos;
+      _visitedTiles = {..._visitedTiles, nextPos};
+      _pulseTile = nextPos;
+      _pulseTick++;
       if (collectedStar) {
         _collectedStars = {..._collectedStars, nextPos};
       }
+      if (collectedStar || wonLevel) {
+        _burstPos = nextPos;
+        _burstTick++;
+        _isGoalBurst = wonLevel;
+      }
       if (wonLevel) {
         _phase = GamePhase.won;
+        _winStreak++;
+        _isPerfectRun = isPerfect;
+        _isNewBest = isNewBest;
       }
     });
-    if (wonLevel && widget.randomDifficulty == null) {
-      ref
-          .read(progressProvider.notifier)
-          .completeLevel(_level.levelNumber, _currentStarsEarned);
+    if (wonLevel) {
+      if (widget.isDaily) {
+        ref.read(progressProvider.notifier).completeDaily(DateTime.now());
+      } else if (widget.randomDifficulty == null) {
+        ref.read(progressProvider.notifier).completeLevel(
+              _level.levelNumber,
+              starsEarned,
+              elapsedMs: _playElapsedMs,
+              isPerfect: isPerfect,
+            );
+      }
     }
   }
 
@@ -189,6 +295,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   }
 
   String get _headerTitle {
+    if (widget.isDaily) {
+      return 'DAILY CHALLENGE';
+    }
     final diff = widget.randomDifficulty;
     if (diff == null) {
       return 'LEVEL ${_level.levelNumber}';
@@ -201,15 +310,27 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       case GamePhase.memorize:
         return 0.0;
       case GamePhase.playing:
-        return 1.0;
+        return _isFlashing ? 0.0 : 1.0;
       case GamePhase.won:
       case GamePhase.failed:
-        return 0.22;
+        return 0.0;
     }
+  }
+
+  List<String> get _winBadges {
+    final badges = <String>[];
+    if (widget.isDaily) badges.add('DAILY CLEAR');
+    if (_isPerfectRun) badges.add('PERFECT');
+    if (_skippedEarly) badges.add('SPEED BONUS');
+    if (_isNewBest) badges.add('NEW BEST');
+    return badges;
   }
 
   @override
   Widget build(BuildContext context) {
+    final progress = ref.watch(progressProvider);
+    final skin = progress.selectedSkin;
+    final flashPeekEnabled = progress.flashPeekEnabled;
     final memorizeSecondsLeft = (_memorizeRemainingMs / 1000).ceil();
     final memorizeProgress = _memorizeTotalMs > 0
         ? (_memorizeRemainingMs / _memorizeTotalMs).clamp(0.0, 1.0)
@@ -252,8 +373,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                           playerPos: _playerPos,
                           fogOpacity: fogOpacity,
                           collectedStars: _collectedStars,
+                          visitedTiles: _visitedTiles,
+                          pulseTile: _pulseTile,
+                          pulseTick: _pulseTick,
+                          burstPos: _burstPos,
+                          burstTick: _burstTick,
+                          isGoalBurst: _isGoalBurst,
                           missedPos: _missedPos,
                           shake: _shakeBoard,
+                          skin: skin,
                         );
                       },
                     ),
@@ -287,6 +415,33 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                                   letterSpacing: 3,
                                 ),
                               ),
+                              if (_winStreak >= 2)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 5,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: const Color(0xFFFF8C5A)
+                                          .withValues(alpha: 0.25),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: const Color(0xFFFF8C5A)
+                                            .withValues(alpha: 0.7),
+                                      ),
+                                    ),
+                                    child: Text(
+                                      '🔥 $_winStreak',
+                                      style: const TextStyle(
+                                        color: Color(0xFFFFD88D),
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -403,6 +558,45 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                               ),
                             ),
                           )
+                        else if (_phase == GamePhase.playing && flashPeekEnabled)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 36),
+                            child: OutlinedButton.icon(
+                              onPressed: _flashUsed ? null : _triggerFlash,
+                              icon: Icon(
+                                Icons.bolt_rounded,
+                                size: 18,
+                                color: _flashUsed
+                                    ? Colors.white.withValues(alpha: 0.3)
+                                    : const Color(0xFFFFD86B),
+                              ),
+                              label: Text(
+                                _flashUsed ? 'FLASH USED' : 'FLASH PEEK',
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 2,
+                                ),
+                              ),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: _flashUsed
+                                    ? Colors.white.withValues(alpha: 0.35)
+                                    : const Color(0xFFFFD86B),
+                                side: BorderSide(
+                                  color: _flashUsed
+                                      ? Colors.white.withValues(alpha: 0.14)
+                                      : const Color(0xFFFFD86B)
+                                          .withValues(alpha: 0.5),
+                                  width: 1.5,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 22,
+                                  vertical: 12,
+                                ),
+                                shape: const StadiumBorder(),
+                              ),
+                            ),
+                          )
                         else
                           const SizedBox(height: 92),
                       ],
@@ -412,12 +606,17 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                         won: _phase == GamePhase.won,
                         starsEarned: _currentStarsEarned,
                         elapsedFormatted: _formatTimer(_playElapsedMs),
-                        nextLabel: widget.randomDifficulty != null
-                            ? 'PLAY AGAIN'
-                            : 'NEXT LEVEL',
+                        badges: _winBadges,
+                        nextLabel: widget.isDaily
+                            ? 'DONE'
+                            : widget.randomDifficulty != null
+                                ? 'PLAY AGAIN'
+                                : 'NEXT LEVEL',
                         onAction: () {
                           if (_phase == GamePhase.won) {
-                            if (widget.randomDifficulty != null) {
+                            if (widget.isDaily) {
+                              Navigator.of(context).pop();
+                            } else if (widget.randomDifficulty != null) {
                               _loadRandomLevel();
                             } else {
                               _loadLevel(_level.levelNumber + 1);
@@ -441,6 +640,7 @@ class _ResultOverlay extends StatelessWidget {
   final bool won;
   final int starsEarned;
   final String elapsedFormatted;
+  final List<String> badges;
   final String nextLabel;
   final VoidCallback onAction;
 
@@ -448,6 +648,7 @@ class _ResultOverlay extends StatelessWidget {
     required this.won,
     required this.starsEarned,
     required this.elapsedFormatted,
+    required this.badges,
     required this.nextLabel,
     required this.onAction,
   });
@@ -502,6 +703,41 @@ class _ResultOverlay extends StatelessWidget {
                 letterSpacing: 3,
               ),
             ),
+            if (won && badges.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                alignment: WrapAlignment.center,
+                children: badges
+                    .map(
+                      (b) => Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFD86B).withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFFFFD86B)
+                                .withValues(alpha: 0.55),
+                          ),
+                        ),
+                        child: Text(
+                          b,
+                          style: const TextStyle(
+                            color: Color(0xFFFFD86B),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.4,
+                          ),
+                        ),
+                      ),
+                    )
+                    .toList(),
+              ),
+            ],
             const SizedBox(height: 8),
             Text(
               won

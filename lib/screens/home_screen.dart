@@ -6,6 +6,7 @@ import '../providers/progress_provider.dart';
 import '../widgets/starry_background.dart';
 import 'game_screen.dart';
 import 'levels_screen.dart';
+import 'settings_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -53,6 +54,22 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => GameScreen(randomDifficulty: difficulty),
+      ),
+    );
+  }
+
+  void _startDaily() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const GameScreen(isDaily: true),
+      ),
+    );
+  }
+
+  void _openSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const SettingsScreen(),
       ),
     );
   }
@@ -195,10 +212,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                           5;
                       return Transform.translate(
                         offset: Offset(0, offset),
-                        child: const SizedBox(
+                        child: SizedBox(
                           width: 110,
                           height: 110,
-                          child: CustomPaint(painter: _EmblemPainter()),
+                          child: CustomPaint(
+                            painter: _EmblemPainter(skin: progress.selectedSkin),
+                          ),
                         ),
                       );
                     },
@@ -251,7 +270,46 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: _startDaily,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor:
+                              progress.isDailyCompletedToday(DateTime.now())
+                                  ? const Color(0xFF6EE7B7)
+                                  : const Color(0xFFFFD86B),
+                          side: BorderSide(
+                            color: (progress.isDailyCompletedToday(
+                                      DateTime.now(),
+                                    )
+                                    ? const Color(0xFF6EE7B7)
+                                    : const Color(0xFFFFD86B))
+                                .withValues(alpha: 0.55),
+                            width: 1.5,
+                          ),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: Text(
+                          progress.isDailyCompletedToday(DateTime.now())
+                              ? 'DAILY CHALLENGE ✓ ${progress.dailyStreak}'
+                              : progress.dailyStreak > 0
+                                  ? 'DAILY CHALLENGE 🔥 ${progress.dailyStreak}'
+                                  : 'DAILY CHALLENGE',
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 2.2,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 320),
                     child: SizedBox(
@@ -259,14 +317,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       height: 50,
                       child: OutlinedButton(
                         onPressed: _openLevels,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: BorderSide(
-                          color: Colors.white.withValues(alpha: 0.35),
-                          width: 1.5,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.35),
+                            width: 1.5,
+                          ),
+                          shape: const StadiumBorder(),
                         ),
-                        shape: const StadiumBorder(),
-                      ),
                         child: const Text(
                           'LEVELS',
                           style: TextStyle(
@@ -300,6 +358,62 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                             fontSize: 15,
                             fontWeight: FontWeight.w700,
                             letterSpacing: 3,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: _openSettings,
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: BorderSide(
+                            color: Colors.white.withValues(alpha: 0.35),
+                            width: 1.5,
+                          ),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text(
+                          'SETTINGS',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 3,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 320),
+                    child: SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: OutlinedButton(
+                        onPressed: () =>
+                            _openUrl('https://www.reddit.com/r/MistyCube/'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: const Color(0xFFFF8C5A),
+                          side: BorderSide(
+                            color:
+                                const Color(0xFFFF8C5A).withValues(alpha: 0.55),
+                            width: 1.5,
+                          ),
+                          shape: const StadiumBorder(),
+                        ),
+                        child: const Text(
+                          'PLAY ON REDDIT',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 2.5,
                           ),
                         ),
                       ),
@@ -356,7 +470,9 @@ class _DifficultyOption extends StatelessWidget {
 }
 
 class _EmblemPainter extends CustomPainter {
-  const _EmblemPainter();
+  final CubeSkin skin;
+
+  const _EmblemPainter({this.skin = CubeSkin.defaultSkin});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -383,9 +499,9 @@ class _EmblemPainter extends CustomPainter {
       w: 50,
       h: 28,
       d: 32,
-      top: const Color(0xFFFFAC7A),
-      left: const Color(0xFFF37D4D),
-      right: const Color(0xFFD65E30),
+      top: skin.topColor,
+      left: skin.leftColor,
+      right: skin.rightColor,
     );
   }
 
@@ -433,5 +549,6 @@ class _EmblemPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _EmblemPainter oldDelegate) =>
+      oldDelegate.skin.id != skin.id;
 }

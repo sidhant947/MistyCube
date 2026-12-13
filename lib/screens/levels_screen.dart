@@ -91,12 +91,14 @@ class LevelsScreen extends ConsumerWidget {
                     final isCurrent = level == highestUnlocked;
                     final isChallenge = level % 5 == 0;
                     final stars = progress.starsForLevel(level);
+                    final isPerfect = progress.isPerfectLevel(level);
 
                     return _LevelTile(
                       level: level,
                       isUnlocked: isUnlocked,
                       isCurrent: isCurrent,
                       isChallenge: isChallenge,
+                      isPerfect: isPerfect,
                       stars: stars,
                       onTap: isUnlocked
                           ? () {
@@ -125,6 +127,7 @@ class _LevelTile extends StatelessWidget {
   final bool isUnlocked;
   final bool isCurrent;
   final bool isChallenge;
+  final bool isPerfect;
   final int stars;
   final VoidCallback? onTap;
 
@@ -133,6 +136,7 @@ class _LevelTile extends StatelessWidget {
     required this.isUnlocked,
     required this.isCurrent,
     required this.isChallenge,
+    this.isPerfect = false,
     required this.stars,
     this.onTap,
   });
@@ -169,6 +173,16 @@ class _LevelTile extends StatelessWidget {
           ),
           child: Stack(
             children: [
+              if (isPerfect)
+                const Positioned(
+                  top: 6,
+                  left: 6,
+                  child: Icon(
+                    Icons.auto_awesome,
+                    size: 13,
+                    color: Color(0xFFFFD86B),
+                  ),
+                ),
               if (isChallenge)
                 Positioned(
                   top: 6,

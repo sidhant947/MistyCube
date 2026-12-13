@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui';
 
 enum MoveDirection { upRight, downRight, downLeft, upLeft }
 
@@ -73,6 +74,78 @@ class LevelData {
     final baseStars = 3 - starPositions.length;
     return (baseStars + collectedCount).clamp(1, 3);
   }
+
+  int get parTimeMs => (path.length * 650 + starPositions.length * 400).clamp(3500, 30000);
+}
+
+class CubeSkin {
+  final String id;
+  final String name;
+  final int requiredStars;
+  final Color topColor;
+  final Color leftColor;
+  final Color rightColor;
+
+  const CubeSkin({
+    required this.id,
+    required this.name,
+    required this.requiredStars,
+    required this.topColor,
+    required this.leftColor,
+    required this.rightColor,
+  });
+
+  static const CubeSkin defaultSkin = CubeSkin(
+    id: 'amber',
+    name: 'SOLAR',
+    requiredStars: 0,
+    topColor: Color(0xFFFFAC7A),
+    leftColor: Color(0xFFF37D4D),
+    rightColor: Color(0xFFD65E30),
+  );
+
+  static const List<CubeSkin> all = [
+    defaultSkin,
+    CubeSkin(
+      id: 'mint',
+      name: 'MINT',
+      requiredStars: 25,
+      topColor: Color(0xFF7BF1C8),
+      leftColor: Color(0xFF34D399),
+      rightColor: Color(0xFF059669),
+    ),
+    CubeSkin(
+      id: 'frost',
+      name: 'FROST',
+      requiredStars: 100,
+      topColor: Color(0xFF93C5FD),
+      leftColor: Color(0xFF3B82F6),
+      rightColor: Color(0xFF1D4ED8),
+    ),
+    CubeSkin(
+      id: 'rose',
+      name: 'ROSE',
+      requiredStars: 250,
+      topColor: Color(0xFFFDA4AF),
+      leftColor: Color(0xFFF43F5E),
+      rightColor: Color(0xFFBE123C),
+    ),
+    CubeSkin(
+      id: 'prism',
+      name: 'PRISM',
+      requiredStars: 500,
+      topColor: Color(0xFFFDE68A),
+      leftColor: Color(0xFFF59E0B),
+      rightColor: Color(0xFFB45309),
+    ),
+  ];
+
+  static CubeSkin byId(String id) {
+    for (final skin in all) {
+      if (skin.id == id) return skin;
+    }
+    return defaultSkin;
+  }
 }
 
 class LevelGenerator {
@@ -96,6 +169,17 @@ class LevelGenerator {
       isChallenge: isChallenge,
       includeSidePaths: effectiveLevel >= sidePathStartLevel,
       rng: Random(safeLevel * 7919 + 1337),
+    );
+  }
+
+  static LevelData generateDaily(DateTime date) {
+    final seed = date.year * 10000 + date.month * 100 + date.day;
+    return _buildLevel(
+      levelNumber: 0,
+      difficultyScore: 0.55,
+      isChallenge: true,
+      includeSidePaths: true,
+      rng: Random(seed),
     );
   }
 
