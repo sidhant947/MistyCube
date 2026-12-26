@@ -47,9 +47,16 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   bool _isPerfectRun = false;
   bool _isNewBest = false;
   int _winStreak = 0;
+  int _stepCombo = 0;
+  bool _hitStopActive = false;
+  bool _showResultOverlay = false;
+  double _screenFlashAlpha = 0.0;
 
   Timer? _tickTimer;
   Timer? _flashTimer;
+  Timer? _hitStopTimer;
+  Timer? _flashEffectTimer;
+  Timer? _resultDelayTimer;
   Offset? _dragStart;
   bool _swipeConsumed = false;
   final FocusNode _focusNode = FocusNode();
@@ -70,6 +77,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   void dispose() {
     _tickTimer?.cancel();
     _flashTimer?.cancel();
+    _hitStopTimer?.cancel();
+    _flashEffectTimer?.cancel();
+    _resultDelayTimer?.cancel();
     _focusNode.dispose();
     super.dispose();
   }
@@ -93,6 +103,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   void _applyLevel(LevelData level) {
     _tickTimer?.cancel();
     _flashTimer?.cancel();
+    _hitStopTimer?.cancel();
+    _flashEffectTimer?.cancel();
+    _resultDelayTimer?.cancel();
     setState(() {
       _level = level;
       _playerPos = level.start;
@@ -112,6 +125,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       _isFlashing = false;
       _isPerfectRun = false;
       _isNewBest = false;
+      _stepCombo = 0;
+      _hitStopActive = false;
+      _showResultOverlay = false;
+      _screenFlashAlpha = 0.0;
     });
     _startTicker();
   }
@@ -128,7 +145,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             _phase = GamePhase.playing;
           }
         });
-      } else if (_phase == GamePhase.playing) {
+      } else if (_phase == GamePhase.playing && !_hitStopActive) {
         setState(() {
           _playElapsedMs += 50;
         });
@@ -173,17 +190,44 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     });
   }
 
+  void _triggerImpactFeedback(double flashAlpha) {
+    _hitStopTimer?.cancel();
+    _flashEffectTimer?.cancel();
+    setState(() {
+      _hitStopActive = true;
+      _screenFlashAlpha = flashAlpha;
+    });
+    _hitStopTimer = Timer(const Duration(milliseconds: 55), () {
+      if (mounted) {
+        setState(() => _hitStopActive = false);
+      }
+    });
+    _flashEffectTimer = Timer(const Duration(milliseconds: 80), () {
+      if (mounted) {
+        setState(() => _screenFlashAlpha = 0.0);
+      }
+    });
+  }
+
   void _handleMove(MoveDirection direction) {
     if (_phase != GamePhase.playing) return;
 
     final nextPos = _playerPos.move(direction);
     if (!_level.contains(nextPos)) {
       _haptic(HapticFeedback.heavyImpact);
+      _resultDelayTimer?.cancel();
       setState(() {
         _missedPos = nextPos;
         _phase = GamePhase.failed;
         _shakeBoard = true;
         _winStreak = 0;
+        _stepCombo = 0;
+        _showResultOverlay = false;
+      });
+      _resultDelayTimer = Timer(const Duration(milliseconds: 650), () {
+        if (mounted && _phase == GamePhase.failed) {
+          setState(() => _showResultOverlay = true);
+        }
       });
       return;
     }
@@ -192,11 +236,16 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         _level.starPositions.contains(nextPos) &&
         !_collectedStars.contains(nextPos);
     final wonLevel = nextPos == _level.goal;
+    final nextCombo = _stepCombo + 1;
 
     if (wonLevel) {
       _haptic(HapticFeedback.vibrate);
+      _triggerImpactFeedback(0.26);
     } else if (collectedStar) {
       _haptic(HapticFeedback.mediumImpact);
+      _triggerImpactFeedback(0.16);
+    } else if (nextCombo % 5 == 0) {
+      _haptic(HapticFeedback.lightImpact);
     } else {
       _haptic(HapticFeedback.selectionClick);
     }
@@ -220,6 +269,7 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     setState(() {
       _hasMoved = true;
       _playerPos = nextPos;
+      _stepCombo = nextCombo;
       _visitedTiles = {..._visitedTiles, nextPos};
       _pulseTile = nextPos;
       _pulseTick++;
@@ -236,9 +286,16 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         _winStreak++;
         _isPerfectRun = isPerfect;
         _isNewBest = isNewBest;
+        _showResultOverlay = false;
       }
     });
     if (wonLevel) {
+      _resultDelayTimer?.cancel();
+      _resultDelayTimer = Timer(const Duration(milliseconds: 300), () {
+        if (mounted && _phase == GamePhase.won) {
+          setState(() => _showResultOverlay = true);
+        }
+      });
       if (widget.isDaily) {
         ref.read(progressProvider.notifier).completeDaily(DateTime.now());
       } else if (widget.randomDifficulty == null) {
@@ -332,6 +389,10 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final skin = progress.selectedSkin;
     final flashPeekEnabled = progress.flashPeekEnabled;
     final memorizeSecondsLeft = (_memorizeRemainingMs / 1000).ceil();
+    final memorizeUrgent =
+        _phase == GamePhase.memorize &&
+        _memorizeRemainingMs <= 1000 &&
+        _memorizeRemainingMs > 0;
     final memorizeProgress = _memorizeTotalMs > 0
         ? (_memorizeRemainingMs / _memorizeTotalMs).clamp(0.0, 1.0)
         : 0.0;
@@ -382,8 +443,36 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                           missedPos: _missedPos,
                           shake: _shakeBoard,
                           skin: skin,
+                          stepCombo: _stepCombo,
                         );
                       },
+                    ),
+                    IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: memorizeUrgent ? 1.0 : 0.0,
+                        duration: const Duration(milliseconds: 280),
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: RadialGradient(
+                              radius: 0.95,
+                              colors: [
+                                Colors.transparent,
+                                const Color(0xFF243B6B).withValues(alpha: 0.55),
+                              ],
+                            ),
+                          ),
+                          child: const SizedBox.expand(),
+                        ),
+                      ),
+                    ),
+                    IgnorePointer(
+                      child: AnimatedOpacity(
+                        opacity: _screenFlashAlpha,
+                        duration: const Duration(milliseconds: 180),
+                        child: Container(
+                          color: const Color(0xFFFFD86B),
+                        ),
+                      ),
                     ),
                     Column(
                       children: [
@@ -457,13 +546,20 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                             ),
                           ),
                           const SizedBox(height: 4),
-                          Text(
-                            '$memorizeSecondsLeft',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 54,
-                              fontWeight: FontWeight.w800,
-                              height: 1.05,
+                          AnimatedScale(
+                            scale: memorizeUrgent ? 1.15 : 1.0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOutBack,
+                            child: Text(
+                              '$memorizeSecondsLeft',
+                              style: TextStyle(
+                                color: memorizeUrgent
+                                    ? const Color(0xFFFFD86B)
+                                    : Colors.white,
+                                fontSize: 54,
+                                fontWeight: FontWeight.w800,
+                                height: 1.05,
+                              ),
                             ),
                           ),
                           const SizedBox(height: 12),
@@ -601,7 +697,8 @@ class _GameScreenState extends ConsumerState<GameScreen> {
                           const SizedBox(height: 92),
                       ],
                     ),
-                    if (_phase == GamePhase.won || _phase == GamePhase.failed)
+                    if ((_phase == GamePhase.won || _phase == GamePhase.failed) &&
+                        _showResultOverlay)
                       _ResultOverlay(
                         won: _phase == GamePhase.won,
                         starsEarned: _currentStarsEarned,

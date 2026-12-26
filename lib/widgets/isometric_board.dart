@@ -16,6 +16,7 @@ class IsometricBoard extends StatefulWidget {
   final GridPos? missedPos;
   final bool shake;
   final CubeSkin skin;
+  final int stepCombo;
 
   const IsometricBoard({
     super.key,
@@ -32,6 +33,7 @@ class IsometricBoard extends StatefulWidget {
     this.missedPos,
     this.shake = false,
     this.skin = CubeSkin.defaultSkin,
+    this.stepCombo = 0,
   });
 
   @override
@@ -61,7 +63,7 @@ class _IsometricBoardState extends State<IsometricBoard>
 
     _moveController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 160),
+      duration: const Duration(milliseconds: 180),
       value: 1.0,
     );
 
@@ -148,19 +150,19 @@ class _IsometricBoardState extends State<IsometricBoard>
                 (1 - _shakeController.value)
             : 0.0;
         final hopY = _moveController.isAnimating
-            ? sin(_moveController.value * pi) * 8.0
+            ? sin(_moveController.value * pi) * 15.0
             : 0.0;
 
         var scaleX = 1.0;
         var scaleY = 1.0;
         if (_moveController.isAnimating) {
           final mv = _moveController.value;
-          if (mv < 0.7) {
-            final stretch = sin((mv / 0.7) * pi) * 0.07;
-            scaleX = 1.0 - stretch * 0.6;
+          if (mv < 0.68) {
+            final stretch = sin((mv / 0.68) * pi) * 0.12;
+            scaleX = 1.0 - stretch * 0.55;
             scaleY = 1.0 + stretch;
           } else {
-            final squash = sin(((mv - 0.7) / 0.3) * pi) * 0.14;
+            final squash = sin(((mv - 0.68) / 0.32) * pi) * 0.18;
             scaleX = 1.0 + squash;
             scaleY = 1.0 - squash;
           }
@@ -189,6 +191,7 @@ class _IsometricBoardState extends State<IsometricBoard>
               missedPos: widget.missedPos,
               ambientPhase: _ambientController.value,
               skin: widget.skin,
+              stepCombo: widget.stepCombo,
             ),
           ),
         );
@@ -214,6 +217,7 @@ class _IsometricBoardPainter extends CustomPainter {
   final GridPos? missedPos;
   final double ambientPhase;
   final CubeSkin skin;
+  final int stepCombo;
 
   const _IsometricBoardPainter({
     required this.level,
@@ -232,6 +236,7 @@ class _IsometricBoardPainter extends CustomPainter {
     required this.missedPos,
     required this.ambientPhase,
     required this.skin,
+    required this.stepCombo,
   });
 
   @override
@@ -333,6 +338,17 @@ class _IsometricBoardPainter extends CustomPainter {
     }
 
     if (missedPos != null) {
+      for (final pos in level.path) {
+        final pathCenter = toScreen(pos.x.toDouble(), pos.y.toDouble());
+        _drawDiamondOutline(
+          canvas,
+          pathCenter,
+          tileW * 0.78,
+          tileH * 0.78,
+          const Color(0xFF93C5FD).withValues(alpha: 0.55),
+          strokeWidth: 1.8,
+        );
+      }
       final missCenter = toScreen(
         missedPos!.x.toDouble(),
         missedPos!.y.toDouble(),
@@ -354,6 +370,7 @@ class _IsometricBoardPainter extends CustomPainter {
       _drawFogOverlay(canvas, size, boardCenter, fogOpacity);
     }
 
+    final trailAlpha = (0.20 + min(stepCombo, 10) * 0.025).clamp(0.20, 0.45);
     for (final pos in visitedTiles) {
       if (pos == level.goal) continue;
       final center = toScreen(pos.x.toDouble(), pos.y.toDouble());
@@ -362,7 +379,7 @@ class _IsometricBoardPainter extends CustomPainter {
         center,
         tileW * 0.65,
         tileH * 0.65,
-        skin.topColor.withValues(alpha: 0.24),
+        skin.topColor.withValues(alpha: trailAlpha),
       );
     }
 
@@ -371,16 +388,28 @@ class _IsometricBoardPainter extends CustomPainter {
         pulseTile!.x.toDouble(),
         pulseTile!.y.toDouble(),
       );
-      final scale = 0.7 + pulseProgress * 0.55;
-      final alpha = (1.0 - pulseProgress) * 0.65;
+      final comboBoost = min(stepCombo, 8) * 0.03;
+      final scale = 0.7 + pulseProgress * (0.55 + comboBoost);
+      final alpha = (1.0 - pulseProgress) * (0.65 + min(stepCombo, 6) * 0.04);
       _drawDiamondOutline(
         canvas,
         pulseCenter,
         tileW * scale,
         tileH * scale,
-        Colors.white.withValues(alpha: alpha),
+        Colors.white.withValues(alpha: alpha.clamp(0.0, 0.9)),
         strokeWidth: 2.2,
       );
+      if (stepCombo >= 3) {
+        final innerScale = 0.55 + pulseProgress * 0.4;
+        _drawDiamondOutline(
+          canvas,
+          pulseCenter,
+          tileW * innerScale,
+          tileH * innerScale,
+          skin.topColor.withValues(alpha: (1.0 - pulseProgress) * 0.75),
+          strokeWidth: 1.6,
+        );
+      }
     }
 
     final goalCenter = toScreen(level.goal.x.toDouble(), level.goal.y.toDouble());
@@ -402,7 +431,8 @@ class _IsometricBoardPainter extends CustomPainter {
     final playerScreen = toScreen(playerGridPos.dx, playerGridPos.dy);
     _drawPlayerCube(
       canvas: canvas,
-      baseCenter: playerScreen.translate(0, -playerHopY),
+      groundCenter: playerScreen,
+      hopOffset: playerHopY,
       tileW: tileW,
       tileH: tileH,
       scaleX: playerScaleX,
@@ -619,7 +649,8 @@ class _IsometricBoardPainter extends CustomPainter {
 
   void _drawPlayerCube({
     required Canvas canvas,
-    required Offset baseCenter,
+    required Offset groundCenter,
+    required double hopOffset,
     required double tileW,
     required double tileH,
     required double scaleX,
@@ -628,16 +659,18 @@ class _IsometricBoardPainter extends CustomPainter {
     final cubeW = tileW * 0.90 * scaleX;
     final cubeH = tileH * 0.90 * scaleX;
     final cubeDepth = tileW * 0.55 * scaleY;
-    final elevatedCenter = baseCenter.translate(0, -cubeDepth);
+    final elevatedCenter = groundCenter.translate(0, -hopOffset - cubeDepth);
+    final shadowScale = (1.0 - (hopOffset / 45.0)).clamp(0.65, 1.0);
+    final shadowAlpha = (0.38 - (hopOffset / 60.0)).clamp(0.16, 0.38);
 
     canvas.drawOval(
       Rect.fromCenter(
-        center: baseCenter.translate(0, tileH * 0.05),
-        width: cubeW * 0.78,
-        height: cubeH * 0.78,
+        center: groundCenter.translate(0, tileH * 0.05),
+        width: cubeW * 0.78 * shadowScale,
+        height: cubeH * 0.78 * shadowScale,
       ),
       Paint()
-        ..color = const Color(0xFF28103D).withValues(alpha: 0.35)
+        ..color = const Color(0xFF0A0F1F).withValues(alpha: shadowAlpha)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
     );
 
